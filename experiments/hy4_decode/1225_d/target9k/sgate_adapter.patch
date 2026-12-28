@@ -1,0 +1,36 @@
+--- a/hcu_adapter/features/dsa/hy4_sparse_indexer.py
++++ b/hcu_adapter/features/dsa/hy4_sparse_indexer.py
+@@ -307,7 +307,7 @@
+     from vllm.model_executor.layers import sparse_attn_indexer as native
+     from vllm.platforms import current_platform
+     from vllm.utils.torch_utils import direct_register_custom_op
+-    from vllm.v1.attention.ops.rocm_aiter_mla_sparse import rocm_fp8_paged_mqa_logits_triton
++    from hcu_vllm_das.mqa_group import paged as rocm_fp8_paged_mqa_logits_triton
+     from vllm.v1.attention.ops.common import PackSeqTritonKernel, UnpackSeqTritonKernel
+     from hcu_adapter.kernels.compact_mqa_logits_triton import compact
+ 
+@@ -317,11 +317,12 @@
+     budget = min(128, envs.VLLM_SPARSE_INDEXER_MAX_LOGITS_MB) * 1024 * 1024
+     layout = DecodeLayout(PackSeqTritonKernel(), UnpackSeqTritonKernel())
+     windows = PrefillWindows(native.ops)
++    from hcu_vllm_das.ragged import selector
+     body = bind_native(inspect.unwrap(native.sparse_attn_indexer), {
+         'fp8_fp4_mqa_logits': make_prefill(provider, compact, budget, windows=windows),
+         'fp8_fp4_paged_mqa_logits': make_paged(rocm_fp8_paged_mqa_logits_triton, layout),
+         'pack_seq_triton': layout.pack, 'unpack_seq_triton': layout.unpack,
+-        'ops': windows})
++        'ops': windows, 'get_indexer_topk': selector})
+     body = windows.scope(body)
+     body = layout.scope(body, native._resolve_layer_name)
+     direct_register_custom_op(op_name=OP_NAME,
+--- a/hcu_adapter/kernels/int8_scaled_mm_cpp.py
++++ b/hcu_adapter/kernels/int8_scaled_mm_cpp.py
+@@ -66,7 +66,7 @@
+     lib=ctypes.CDLL(str(target));fn=lib.hcu_int8_lt_run
+     fn.argtypes=[ctypes.c_int]*3+[ctypes.c_void_p]*6+[ctypes.c_char_p,ctypes.c_int]
+     fn.restype=ctypes.c_int
+-    lib.plan_root=directory/'plans'
++    lib.plan_root=Path(__file__).resolve().parents[3]/'ltplans'
+     return lib
+ 
+ 
