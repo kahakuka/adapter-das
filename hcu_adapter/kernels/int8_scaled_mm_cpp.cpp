@@ -434,7 +434,7 @@ extern "C" int hcu_int8_lt_run_grouped(int m,int n,int k,const void* a,const voi
         const bool capturing=capture_status==hipStreamCaptureStatusActive;
         if(capturing ? allow_tune!=0 : allow_tune==0)return 0;
         // Reserve independent handles for the two graphs at the target size.
-        if(hy4_decode && capturing && m!=60)return 0;
+        if(hy4_decode && capturing && m!=72)return 0;
         if(!capturing)prune_captures();
         const auto stream_id=stream_key(device,stream);
         auto plans=streams.find(stream_id);
@@ -474,7 +474,7 @@ extern "C" int hcu_int8_lt_run_grouped(int m,int n,int k,const void* a,const voi
         if(allow_tune==1) {
             auto& spares=plans->second.capture_spares;
             // Piecewise graphs keep a separate handle for each segment.
-            const size_t reserve=(hy4_decode && m==60
+            const size_t reserve=(hy4_decode && m==72
                 && n==10816 && k==6144) ? 80 : capture_spares_per_stream;
             while(spares.size()<reserve
                     && capture_count(device)+spares.size()<max_capture_handles) {
