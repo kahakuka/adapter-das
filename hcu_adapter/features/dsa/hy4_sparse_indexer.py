@@ -3,6 +3,7 @@
 """Native Core PCP indexer with HCU FP8 scoring ABIs; no copied scheduler loop."""
 from __future__ import annotations
 
+from hcu_adapter.infra.hy4_decode import ACTIVE
 from importlib import import_module
 from functools import wraps
 from contextvars import ContextVar
@@ -328,7 +329,13 @@ def _build():
     from vllm.model_executor.layers import sparse_attn_indexer as native
     from vllm.platforms import current_platform
     from vllm.utils.torch_utils import direct_register_custom_op
-    from vllm.v1.attention.ops.rocm_aiter_mla_sparse import rocm_fp8_paged_mqa_logits_triton
+    overrides = {}
+    if ACTIVE:
+        from hcu_vllm_das.mqa_group import paged as rocm_fp8_paged_mqa_logits_triton
+        from hcu_vllm_das.ragged import selector
+        overrides["get_indexer_topk"] = selector
+    else:
+        from vllm.v1.attention.ops.rocm_aiter_mla_sparse import rocm_fp8_paged_mqa_logits_triton
     from vllm.v1.attention.ops.common import PackSeqTritonKernel, UnpackSeqTritonKernel
     from hcu_adapter.kernels.compact_mqa_logits_triton import compact
 
@@ -342,7 +349,7 @@ def _build():
         'fp8_fp4_mqa_logits': make_prefill(provider, compact, budget, windows=windows),
         'fp8_fp4_paged_mqa_logits': make_paged(rocm_fp8_paged_mqa_logits_triton, layout),
         'pack_seq_triton': layout.pack, 'unpack_seq_triton': layout.unpack,
-        'ops': windows})
+        'ops': windows, **overrides})
     body = windows.scope(body, native._resolve_layer_name)
     body = layout.scope(body, native._resolve_layer_name)
     direct_register_custom_op(op_name=OP_NAME,

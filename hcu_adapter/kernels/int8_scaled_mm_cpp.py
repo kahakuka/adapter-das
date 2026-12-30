@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Zero-workspace, runtime-qualified vendor INT8 GEMM; unsupported stays native."""
 from __future__ import annotations
+from hcu_adapter.infra.hy4_decode import ACTIVE
 import ctypes
+import os
 from functools import lru_cache
 import hashlib
 import logging
@@ -48,6 +50,8 @@ def _load_library():
     library=root/'lib/libhipblaslt.so'
     if not source.is_file() or not header.is_file() or not library.is_file():return None
     signature=_library_signature(source, header, library)
+    if ACTIVE:
+        signature += '-hy4'
     directory=Path.home()/'.cache/hcu_adapter/int8_lt'/signature
     directory.mkdir(parents=True,exist_ok=True)
     with (directory/'build.lock').open('a') as lock:
@@ -59,6 +63,8 @@ def _load_library():
                 command=['g++','-std=c++17','-D__HIP_PLATFORM_AMD__','-fmax-errors=3',
                     '-O2','-shared','-fPIC','-I'+str(root/'include'),'-L'+str(root/'lib'),
                     '-Wl,-rpath,'+str(root/'lib'),str(source),'-lhipblaslt','-o',str(built)]
+                if ACTIVE:
+                    command.insert(1, "-DHCU_HY4_DECODE")
                 result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=90)
                 (directory/'build.log').write_bytes(result.stdout)
                 if result.returncode:raise RuntimeError('vendor extension compile failed')
@@ -72,6 +78,8 @@ def _load_library():
     lib.hcu_int8_lt_route.argtypes=[ctypes.c_int]*3+[ctypes.c_void_p,ctypes.c_ulonglong]
     lib.hcu_int8_lt_route.restype=ctypes.c_int
     lib.plan_root=directory/'plans'
+    if ACTIVE:
+        lib.plan_root = Path(os.environ["_HCU_HY4_DECODE"]) / "plans"
     return lib
 
 
@@ -90,6 +98,10 @@ def _plan_directory(root, device):
 def _device_supported(device):
     properties=torch.cuda.get_device_properties(device)
     return str(getattr(properties,'gcnArchName','')).split(':')[0]=='gfx938'
+
+
+_q_plans={(60, 8192, 2048): (64, 64, 64, 4, 2, 16, 2), (60, 4096, 2048): (64, 64, 128, 4, 2, 16, 2), (66, 4096, 2048): (32, 128, 128, 4, 2, 16, 2), (30, 6144, 2048): (32, 64, 128, 2, 2, 16, 2), (33, 6144, 2048): (64, 32, 128, 2, 2, 16, 2), (54, 8192, 2048): (64, 64, 128, 2, 2, 16, 2)}
+_q_verified=set()
 
 
 def current_lt_route(m, n, k, device, *, capture_group=0):
@@ -136,6 +148,14 @@ def try_scaled_mm(a,w,sa,sw,*,tune=False,capture_group=0):
         capturing=torch.cuda.is_current_stream_capturing()
         if tune and (capturing or torch.distributed.is_initialized()):
             raise RuntimeError('INT8 tuning requires independent execution outside graph capture')
+        plan=None if tune or not ACTIVE else _q_plans.get((m,n,k))
+        key=(a.device,m,n,k)
+        if plan and key in _q_verified:
+            if (m,n,k)==(54,8192,2048):
+                from .proj_split import run
+            else:
+                from .proj_tile import run
+            return run(a,w,sa,sw,*plan)
         # Capture must never compile a library or create a plan directory.
         if capturing and not _library.cache_info().currsize:return None
         lib=_library()
@@ -153,4 +173,15 @@ def try_scaled_mm(a,w,sa,sw,*,tune=False,capture_group=0):
             result=lib.hcu_int8_lt_run(m,n,k,a.data_ptr(),w.data_ptr(),sa.data_ptr(),sw.data_ptr(),
                 out.data_ptr(),torch.cuda.current_stream(a.device).cuda_stream,directory,allow_tune)
         if result<0:raise RuntimeError('INT8 vendor heuristic execution failed')
+        if result and plan and not capturing:
+            if (m,n,k)==(54,8192,2048):
+                from .proj_split import run
+            else:
+                from .proj_tile import run
+            from vllm.logger import init_logger
+            candidate=run(a,w,sa,sw,*plan)
+            if not candidate.equal(out):
+                raise RuntimeError(f'HY4 INT8 projection mismatch {key}')
+            _q_verified.add(key)
+            init_logger('vllm.hy4.proj').info_once(f'HY4 INT8 projection verified {key}')
         return out if result else None

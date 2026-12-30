@@ -328,6 +328,11 @@ def install() -> None:
 
         apply_launch_defaults(sys.argv, original_argv)
 
+    if host == "vllm":
+        from .hy4_decode import install_decode
+
+        install_decode(sys.argv)
+
     # The HIP probe imports torch: it comes after the selection so that a
     # process with no host never pays for it.
     if not _is_hip():
