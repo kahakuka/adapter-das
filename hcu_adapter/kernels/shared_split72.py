@@ -40,5 +40,6 @@ def run(a,w,u,t,bm,bn,bk,warps,stages,instr,s):
             num_warps=warps,num_stages=stages,matrix_instr_nonkdim=instr,
             misched_regpressure=False,max_memory_cluster_dwords=32,
             schedule_hint="memory-bound-attention")
-    _reduce[(triton.cdiv(n,512),m)](p,u,t,y,m,n,s,512,num_warps=2)
+    block = 2048 if n == 6144 and s == 2 else 512
+    _reduce[(triton.cdiv(n,block),m)](p,u,t,y,m,n,s,block,num_warps=block//256)
     return y
