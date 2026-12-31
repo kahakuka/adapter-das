@@ -47,3 +47,12 @@ def test_reject_other_launches(flag, key, value):
     i = argv.index(flag) + 1
     argv[i] = json.dumps({**json.loads(argv[i]), key: value})
     assert not matches(argv)
+
+
+@pytest.mark.parametrize("dp,local,valid", [
+    ("4", "4", True), ("8", "8", True), ("4", "8", False),
+    ("8", "4", False), ("2", "2", False),
+])
+def test_single_node_decode_topology(dp, local, valid):
+    argv = args() + ["--data-parallel-size", dp, "--data-parallel-size-local", local]
+    assert matches(argv) is valid

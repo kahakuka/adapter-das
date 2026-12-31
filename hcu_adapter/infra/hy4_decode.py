@@ -7,7 +7,7 @@ from pathlib import Path
 ACTIVE = False
 
 
-def matches(argv):
+def _profile_dp(argv):
     if len(argv) < 3 or Path(argv[0]).name != "vllm" or argv[1] != "serve":
         return False
     if Path(argv[2]).name.lower() != "hy4-channel-int4-w4a8":
@@ -17,9 +17,12 @@ def matches(argv):
         if arg.startswith("--"):
             key, eq, value = arg.partition("=")
             args[key] = value if eq else (argv[i+1] if i+1 < len(argv) else "")
+    dp = args.get("--data-parallel-size")
+    if dp not in ("4", "8"):
+        return False
     required = {
-        "--tensor-parallel-size": "2", "--data-parallel-size": "8",
-        "--data-parallel-size-local": "8", "--max-num-seqs": "13",
+        "--tensor-parallel-size": "2", "--data-parallel-size": dp,
+        "--data-parallel-size-local": dp, "--max-num-seqs": "13",
         "--max-num-batched-tokens": "78", "--all2all-backend": "deepep_low_latency",
         "--moe-backend": "deep_gemm", "--attention-backend": "FLASHMLA_SPARSE",
         "--quantization": "compressed-tensors", "--dtype": "bfloat16",
@@ -42,14 +45,23 @@ def matches(argv):
         and graph == dict(mode=0, cudagraph_mode="FULL_AND_PIECEWISE",
                           cudagraph_capture_sizes=[1, 2, 4, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78])
         and limits == {"image": 0, "video": 0}
-    )
+    ) and int(dp)
+
+
+def matches(argv):
+    return bool(_profile_dp(argv))
 
 
 def install_decode(argv):
     global ACTIVE
     inherited = os.environ.get("_HCU_HY4_DECODE")
-    if ACTIVE or not (inherited or matches(argv)):
+    if ACTIVE:
         return
+    if not inherited:
+        dp = _profile_dp(argv)
+        if not dp:
+            return
+        os.environ["_HCU_HY4_DP"] = str(dp)
     try:
         from hcu_vllm_das.hy4_decode import install
 
