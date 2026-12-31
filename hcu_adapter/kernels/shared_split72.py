@@ -37,6 +37,8 @@ def run(a,w,u,t,bm,bn,bk,warps,stages,instr,s):
     p=a.new_empty((s,m,n),dtype=torch.int32)
     y=a.new_empty((m,n),dtype=torch.bfloat16)
     _split[(triton.cdiv(n,bn),triton.cdiv(m,bm),s)](a,w,p,m,n,k,bm,bn,bk,s,
-            num_warps=warps,num_stages=stages,matrix_instr_nonkdim=instr)
+            num_warps=warps,num_stages=stages,matrix_instr_nonkdim=instr,
+            misched_regpressure=False,max_memory_cluster_dwords=32,
+            schedule_hint="memory-bound-attention")
     _reduce[(triton.cdiv(n,512),m)](p,u,t,y,m,n,s,512,num_warps=2)
     return y

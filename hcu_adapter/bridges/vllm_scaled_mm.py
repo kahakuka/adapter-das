@@ -154,11 +154,8 @@ def install() -> bool:
                             key = (A.device, A.shape[0], n)
                             capturing = torch.cuda.is_current_stream_capturing()
                             if (key in shared_verified) == capturing:
-                                if n == 4096:
-                                    result = run(A, B.t(), sa, sb, 64, 64, 128, 2, 2, 16, 4)
-                                else:
-                                    result = original(A, B, As, Bs, out_dtype, bias,
-                                                      32, 64, 128, use_heuristic=False)
+                                stages, splits = (1, 4) if n == 4096 else (2, 2)
+                                result = run(A, B.t(), sa, sb, 64, 64, 128, 2, stages, 16, splits)
                                 if capturing:
                                     init_logger("vllm.hy4.shared").info_once(f"HY4 shared tile captured {A.shape[0]}x{n}")
                                     return result
