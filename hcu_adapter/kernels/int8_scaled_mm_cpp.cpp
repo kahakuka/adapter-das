@@ -434,7 +434,8 @@ extern "C" int hcu_int8_lt_run_grouped(int m,int n,int k,const void* a,const voi
         const bool capturing=capture_status==hipStreamCaptureStatusActive;
         if(capturing ? allow_tune!=0 : allow_tune==0)return 0;
         // Keep capture handles for 9-15 requests with six target rows each.
-        if(hy4_decode && capturing && (m<54 || m>90 || m%6))return 0;
+        const bool row_qb=(m==36 || m==39 || m==42 || m==45) && n==16384 && k==2048;
+        if(hy4_decode && capturing && !row_qb && (m<54 || m>90 || m%6))return 0;
         if(!capturing)prune_captures();
         const auto stream_id=stream_key(device,stream);
         auto plans=streams.find(stream_id);
