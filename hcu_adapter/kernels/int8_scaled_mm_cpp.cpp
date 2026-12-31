@@ -433,8 +433,8 @@ extern "C" int hcu_int8_lt_run_grouped(int m,int n,int k,const void* a,const voi
         if(capture_status==hipStreamCaptureStatusInvalidated)return 0;
         const bool capturing=capture_status==hipStreamCaptureStatusActive;
         if(capturing ? allow_tune!=0 : allow_tune==0)return 0;
-        // Reserve independent handles for the two graphs at the target size.
-        if(hy4_decode && capturing && m!=78)return 0;
+        // Keep capture handles for 9-13 requests with six target rows each.
+        if(hy4_decode && capturing && (m<54 || m>78 || m%6))return 0;
         if(!capturing)prune_captures();
         const auto stream_id=stream_key(device,stream);
         auto plans=streams.find(stream_id);
