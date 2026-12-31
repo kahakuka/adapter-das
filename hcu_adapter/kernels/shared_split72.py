@@ -1,13 +1,36 @@
 """Split the INT8 reduction into exact INT32 partials before applying scales once."""
+from contextvars import ContextVar
 import torch
 import triton
 import triton.language as tl
 
+pending_combine = ContextVar("pending_combine", default=None)
+
 @triton.jit
 def _split(A,W,P,M:tl.constexpr,N:tl.constexpr,K:tl.constexpr,
-           BM:tl.constexpr,BN:tl.constexpr,BK:tl.constexpr,S:tl.constexpr):
+           BM:tl.constexpr,BN:tl.constexpr,BK:tl.constexpr,S:tl.constexpr,
+           Y=None,Pos=None,Addresses=None,EP:tl.constexpr=0,START:tl.constexpr=0):
     r=tl.program_id(1)*BM+tl.arange(0,BM)
     pid=tl.program_id(0)
+    if EP:
+        tl.static_assert(N==6144 and BN==64 and S==2 and BM==64 and M<=45)
+        if (pid<START)|(pid>=START+192):
+            # One send per expert choice. The 192 middle blocks run the projection.
+            idx=tl.where(pid<START,pid,pid-192)
+            src=idx%EP
+            row=idx//(8*EP)
+            route=idx//EP%8
+            rows=tl.load(Pos+EP*720+src)
+            for token in tl.range(row,rows,45):
+                slot=tl.load(Pos+(src*90+token)*8+route)
+                if slot>=0:
+                    dst=tl.load(Addresses+src).to(tl.pointer_type(tl.bfloat16))
+                    for k in tl.static_range(3):
+                        col=k*2048+tl.arange(0,2048)
+                        data=tl.load(Y+slot*6144+col)
+                        tl.store(tl.multiple_of(dst,16)+(token*8+route)*6144+col,data)
+            return
+        pid=pid-START
     c=pid%(N//BN)*BN+tl.arange(0,BN)
     s=pid//(N//BN)
     i=s*(K//S)+tl.arange(0,BK)
@@ -37,10 +60,20 @@ def run_packed(a,w,u,t,bm,bn,bk,warps,stages,instr,s):
     assert a.is_cuda and all(x.is_contiguous() and x.device==a.device for x in [a,w,u,t])
     p=a.new_empty((s,m,n),dtype=torch.int32)
     y=a.new_empty((m,n),dtype=torch.bfloat16)
-    _split[(n//bn*s,triton.cdiv(m,bm))](a,w,p,m,n,k,bm,bn,bk,s,
+    blocks = n//bn*s
+    pending = pending_combine.get() if n == 6144 else None
+    args = ()
+    if pending is not None:
+        rows, ep, values, pos, addresses, notify = pending
+        assert rows == m and (bm,bn,bk,s) == (64,64,128,2)
+        blocks += ep*8*45
+        args = (values,pos,addresses,ep,ep*192)
+    _split[(blocks,triton.cdiv(m,bm))](a,w,p,m,n,k,bm,bn,bk,s,*args,
             num_warps=warps,num_stages=stages,matrix_instr_nonkdim=instr,
             misched_regpressure=False,max_memory_cluster_dwords=32,
             schedule_hint="memory-bound-attention")
+    if pending is not None:
+        notify()
     block = 2048 if n == 6144 and s == 2 else 512
     _reduce[(triton.cdiv(n,block),m)](p,u,t,y,m,n,s,block,num_warps=block//256)
     return y
