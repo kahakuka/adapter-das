@@ -145,13 +145,13 @@ def install() -> bool:
                         sa = As.reshape(-1, 1).expand(A.shape[0], 1).contiguous()
                         sb = Bs.reshape(-1, 1).expand(B.shape[1], 1).contiguous()
                         n, k = B.shape[1], A.shape[1]
-                        if (ACTIVE and bias is None and A.shape[0] == 39 and (n, k) in ((4096, 6144), (6144, 2048))
+                        if (ACTIVE and bias is None and A.shape[0] in (27, 30, 33, 36, 39) and (n, k) in ((4096, 6144), (6144, 2048))
                                 and A.is_contiguous() and B.t().is_contiguous()
-                                and As.numel() == 39 and Bs.numel() == n
+                                and As.numel() == A.shape[0] and Bs.numel() == n
                                 and As.dtype == Bs.dtype == torch.float32):
                             from hcu_adapter.kernels.shared_split72 import run
                             from vllm.logger import init_logger
-                            key = (A.device, n)
+                            key = (A.device, A.shape[0], n)
                             capturing = torch.cuda.is_current_stream_capturing()
                             if (key in shared_verified) == capturing:
                                 if n == 4096:
@@ -160,12 +160,12 @@ def install() -> bool:
                                     result = original(A, B, As, Bs, out_dtype, bias,
                                                       32, 64, 128, use_heuristic=False)
                                 if capturing:
-                                    init_logger("vllm.hy4.shared").info_once(f"HY4 shared tile captured {n}")
+                                    init_logger("vllm.hy4.shared").info_once(f"HY4 shared tile captured {A.shape[0]}x{n}")
                                     return result
                                 if not result.equal(original(A, B, As, Bs, out_dtype, bias)):
                                     raise RuntimeError(f"HY4 shared tile mismatch {n}")
                                 shared_verified.add(key)
-                                init_logger("vllm.hy4.shared").info_once(f"HY4 shared tile verified {n}")
+                                init_logger("vllm.hy4.shared").info_once(f"HY4 shared tile verified {A.shape[0]}x{n}")
                         weight = B.t()
                         if try_hip:
                             optimized = try_hip_scaled_mm(A, weight, sa, sb, bias=bias)
