@@ -19,8 +19,8 @@ def matches(argv):
             args[key] = value if eq else (argv[i+1] if i+1 < len(argv) else "")
     required = {
         "--tensor-parallel-size": "2", "--data-parallel-size": "8",
-        "--data-parallel-size-local": "8", "--max-num-seqs": "12",
-        "--max-num-batched-tokens": "72", "--all2all-backend": "deepep_low_latency",
+        "--data-parallel-size-local": "8", "--max-num-seqs": "13",
+        "--max-num-batched-tokens": "78", "--all2all-backend": "deepep_low_latency",
         "--moe-backend": "deep_gemm", "--attention-backend": "FLASHMLA_SPARSE",
         "--quantization": "compressed-tensors", "--dtype": "bfloat16",
     }
@@ -40,7 +40,7 @@ def matches(argv):
         and kv == dict(kv_connector="DecodeBenchConnector", kv_role="kv_both",
                        kv_connector_extra_config={"startup_fill": True})
         and graph == dict(mode=0, cudagraph_mode="FULL_AND_PIECEWISE",
-                          cudagraph_capture_sizes=[1, 2, 4, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72])
+                          cudagraph_capture_sizes=[1, 2, 4, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78])
         and limits == {"image": 0, "video": 0}
     )
 

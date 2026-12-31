@@ -12,7 +12,7 @@ def args():
         "--data-parallel-size-local", "8", "--enable-expert-parallel",
         "--all2all-backend", "deepep_low_latency", "--moe-backend", "deep_gemm",
         "--attention-backend", "FLASHMLA_SPARSE", "--quantization", "compressed-tensors",
-        "--dtype", "bfloat16", "--max-num-seqs", "12", "--max-num-batched-tokens=72",
+        "--dtype", "bfloat16", "--max-num-seqs", "13", "--max-num-batched-tokens=78",
         "--limit-mm-per-prompt", '{"image":0,"video":0}',
         "--speculative-config", json.dumps(dict(method="dfly", enforce_eager=False,
             num_speculative_tokens=5, rejection_sample_method="synthetic",
@@ -20,12 +20,14 @@ def args():
         "--kv-transfer-config", json.dumps(dict(kv_connector="DecodeBenchConnector",
             kv_role="kv_both", kv_connector_extra_config={"startup_fill": True})),
         "--compilation-config", json.dumps(dict(mode=0, cudagraph_mode="FULL_AND_PIECEWISE",
-            cudagraph_capture_sizes=[1, 2, 4, *range(6, 73, 6)])),
+            cudagraph_capture_sizes=[1, 2, 4, *range(6, 79, 6)])),
     ]
 
 
 def test_hy4_decode_only():
     assert matches(args())
+    assert not matches(args() + ["--max-num-seqs", "12"])
+    assert not matches(args() + ["--max-num-batched-tokens=72"])
     assert not matches(["vllm", "serve", "/model/other"])
     assert not matches(args() + ["--enforce-eager"])
     assert not matches(args() + ["--tensor-parallel-size", "1"])
