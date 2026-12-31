@@ -48,7 +48,6 @@ def test_reject_other_launches(flag, key, value):
     argv[i] = json.dumps({**json.loads(argv[i]), key: value})
     assert not matches(argv)
 
-
 @pytest.mark.parametrize("dp,local,valid", [
     ("4", "4", True), ("8", "8", True), ("4", "8", False),
     ("8", "4", False), ("2", "2", False),
@@ -56,3 +55,15 @@ def test_reject_other_launches(flag, key, value):
 def test_single_node_decode_topology(dp, local, valid):
     argv = args() + ["--data-parallel-size", dp, "--data-parallel-size-local", local]
     assert matches(argv) is valid
+
+
+@pytest.mark.parametrize("dp", ["4", "8"])
+def test_decode_15_requests(dp):
+    argv = args() + ["--data-parallel-size", dp, "--data-parallel-size-local", dp,
+                     "--max-num-seqs", "15", "--max-num-batched-tokens=90"]
+    assert not matches(argv)
+    graph = json.loads(argv[argv.index("--compilation-config") + 1])
+    graph["cudagraph_capture_sizes"].extend([84, 90])
+    argv.extend(["--compilation-config", json.dumps(graph)])
+    assert matches(argv)
+    assert not matches(argv + ["--max-num-batched-tokens=78"])

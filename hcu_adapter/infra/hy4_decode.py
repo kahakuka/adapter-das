@@ -20,10 +20,14 @@ def _profile_dp(argv):
     dp = args.get("--data-parallel-size")
     if dp not in ("4", "8"):
         return False
+    seqs = args.get("--max-num-seqs")
+    if seqs not in ("13", "15"):
+        return False
+    capacity = int(seqs) * 6
     required = {
         "--tensor-parallel-size": "2", "--data-parallel-size": dp,
-        "--data-parallel-size-local": dp, "--max-num-seqs": "13",
-        "--max-num-batched-tokens": "78", "--all2all-backend": "deepep_low_latency",
+        "--data-parallel-size-local": dp, "--max-num-seqs": seqs,
+        "--max-num-batched-tokens": str(capacity), "--all2all-backend": "deepep_low_latency",
         "--moe-backend": "deep_gemm", "--attention-backend": "FLASHMLA_SPARSE",
         "--quantization": "compressed-tensors", "--dtype": "bfloat16",
     }
@@ -43,7 +47,7 @@ def _profile_dp(argv):
         and kv == dict(kv_connector="DecodeBenchConnector", kv_role="kv_both",
                        kv_connector_extra_config={"startup_fill": True})
         and graph == dict(mode=0, cudagraph_mode="FULL_AND_PIECEWISE",
-                          cudagraph_capture_sizes=[1, 2, 4, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78])
+                          cudagraph_capture_sizes=[1, 2, 4, *range(6, capacity + 1, 6)])
         and limits == {"image": 0, "video": 0}
     ) and int(dp)
 

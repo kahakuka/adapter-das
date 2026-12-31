@@ -145,7 +145,7 @@ def install() -> bool:
                         sa = As.reshape(-1, 1).expand(A.shape[0], 1).contiguous()
                         sb = Bs.reshape(-1, 1).expand(B.shape[1], 1).contiguous()
                         n, k = B.shape[1], A.shape[1]
-                        if (ACTIVE and bias is None and A.shape[0] in (27, 30, 33, 36, 39) and (n, k) in ((4096, 6144), (6144, 2048))
+                        if (ACTIVE and bias is None and A.shape[0] in (27, 30, 33, 36, 39, 42, 45) and (n, k) in ((4096, 6144), (6144, 2048))
                                 and A.is_contiguous() and B.t().is_contiguous()
                                 and As.numel() == A.shape[0] and Bs.numel() == n
                                 and As.dtype == Bs.dtype == torch.float32):
