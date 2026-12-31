@@ -149,15 +149,20 @@ def install() -> bool:
                                 and A.is_contiguous() and B.t().is_contiguous()
                                 and As.numel() == A.shape[0] and Bs.numel() == n
                                 and As.dtype == Bs.dtype == torch.float32):
-                            from hcu_adapter.kernels.shared_split72 import run
+                            from hcu_adapter.kernels.shared_split72 import run_packed
                             from vllm.logger import init_logger
                             key = (A.device, A.shape[0], n)
                             capturing = torch.cuda.is_current_stream_capturing()
-                            if (key in shared_verified) == capturing:
+                            # Keep the K-block-major copy on the static decode weight.
+                            packed = getattr(B, "_hy4_shared_k128", None)
+                            if not capturing and packed is None:
+                                packed = B.t().view(n, k // 128, 128).transpose(0, 1).contiguous()
+                                B._hy4_shared_k128 = packed
+                            if packed is not None and (key in shared_verified) == capturing:
                                 stages, splits = (1, 4) if n == 4096 else (2, 2)
-                                result = run(A, B.t(), sa, sb, 64, 64, 128, 2, stages, 16, splits)
+                                result = run_packed(A, packed, sa, sb, 64, 64, 128, 2, stages, 16, splits)
                                 if capturing:
-                                    init_logger("vllm.hy4.shared").info_once(f"HY4 shared tile captured {A.shape[0]}x{n}")
+                                    init_logger("vllm.hy4.shared").info_once(f"HY4 packed shared tile captured {A.shape[0]}x{n}")
                                     return result
                                 if not result.equal(original(A, B, As, Bs, out_dtype, bias)):
                                     raise RuntimeError(f"HY4 shared tile mismatch {n}")
