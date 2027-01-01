@@ -4,14 +4,55 @@ import torch
 import triton
 import triton.language as tl
 
+pending_gate = ContextVar("pending_gate", default=None)
 pending_combine = ContextVar("pending_combine", default=None)
 
 @triton.jit
 def _split(A,W,P,M:tl.constexpr,N:tl.constexpr,K:tl.constexpr,
            BM:tl.constexpr,BN:tl.constexpr,BK:tl.constexpr,S:tl.constexpr,
-           Y=None,Pos=None,Addresses=None,EP:tl.constexpr=0,START:tl.constexpr=0):
+           Y=None,Pos=None,Addresses=None,EP:tl.constexpr=0,START:tl.constexpr=0,
+           Mail=None,Packed=None,Scales=None,Index=None,Counters=None,Rank=0,R:tl.constexpr=8,SHIFT:tl.constexpr=0):
     r=tl.program_id(1)*BM+tl.arange(0,BM)
     pid=tl.program_id(0)
+    if Mail is not None:
+        tl.static_assert(N==4096 and BM==64 and M<=45)
+        if (pid<SHIFT)|(pid>=SHIFT+256):
+            task=tl.where(pid<SHIFT,pid,pid-256)
+            src=task%R
+            base=tl.cast(Mail,tl.pointer_type(tl.uint32))
+            step=tl.load(base+R)
+            got=tl.load(base+src,volatile=True)
+            spins=0
+            while got<step:
+                spins+=1
+                if spins==1000000000:
+                    got=tl.inline_asm_elementwise("s_trap 2; v_mov_b32 $0, $1",constraints="=v,v",dtype=tl.uint32,is_pure=False,pack=1,args=[got])
+                got=tl.load(base+src,volatile=True)
+            rows=tl.load(base+R+1+src).to(tl.int32)
+            if task<R:
+                tl.store(Index+R*720+src,rows)
+            # Mail uses 32-bit words, with Route aligned to 16 bytes after signals, step and active.
+            start:tl.constexpr=2*R+4
+            for row in tl.range(task//R,rows,45):
+                idx=src*90+row
+                route=tl.arange(0,8)
+                expert=tl.load(base+start+idx*8+route).to(tl.int32)-Rank*(256//R)
+                valid=(expert>=0)&(expert<256//R)
+                scale=tl.load(base+start+R*720+idx).to(tl.float32,bitcast=True)
+                ticket=tl.atomic_add(Counters+expert,1,mask=valid,sem="relaxed")
+                slot=tl.where(valid,expert*(R*90)+ticket,-1)
+                tl.store(Index+idx*8+route,slot)
+                tl.store(Scales+slot,scale,mask=valid)
+                last=tl.max(slot,0)
+                while last>=0:
+                    data=tl.cast(base+start+R*810,tl.pointer_type(tl.int8))
+                    for j in tl.static_range(3):
+                        h=j*2048+tl.arange(0,2048)
+                        v=tl.load(tl.multiple_of(data,16)+idx*6144+h)
+                        tl.store(Packed+last*6144+h,v)
+                    last=tl.max(tl.where(slot<last,slot,-1),0)
+            return
+        pid-=SHIFT
     if EP:
         tl.static_assert(N==6144 and BN==64 and S==2 and BM==64 and M<=45)
         if (pid<START)|(pid>=START+192):
@@ -68,10 +109,19 @@ def run_packed(a,w,u,t,bm,bn,bk,warps,stages,instr,s):
         assert rows == m and (bm,bn,bk,s) == (64,64,128,2)
         blocks += ep*8*45
         args = (values,pos,addresses,ep,ep*192)
+    gate = pending_gate.get() if n == 4096 else None
+    extra = {}
+    if gate is not None:
+        rows, rank, ranks, mail, packed, scales, pos, counts, finished = gate
+        assert rows == m and (bm,bn,bk,s)==(64,64,128,4) and ranks in (8,16)
+        blocks += ranks*45
+        extra = dict(Mail=mail,Packed=packed,Scales=scales,Index=pos,Counters=counts,Rank=rank,R=ranks,SHIFT=128)
     _split[(blocks,triton.cdiv(m,bm))](a,w,p,m,n,k,bm,bn,bk,s,*args,
             num_warps=warps,num_stages=stages,matrix_instr_nonkdim=instr,
             misched_regpressure=False,max_memory_cluster_dwords=32,
-            schedule_hint="memory-bound-attention")
+            schedule_hint="memory-bound-attention",**extra)
+    if gate is not None:
+        finished()
     if pending is not None:
         notify()
     block = 2048 if n == 6144 and s == 2 else 512
