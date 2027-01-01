@@ -107,6 +107,8 @@ def run_packed(a,w,u,t,bm,bn,bk,warps,stages,instr,s):
     if pending is not None:
         rows, ep, values, pos, addresses, notify = pending
         assert rows == m and (bm,bn,bk,s) == (64,64,128,2)
+        # One pipeline stage leaves more room for concurrent peer sends.
+        stages = 1
         blocks += ep*8*45
         args = (values,pos,addresses,ep,ep*192)
     gate = pending_gate.get() if n == 4096 else None
